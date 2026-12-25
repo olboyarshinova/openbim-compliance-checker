@@ -4,6 +4,8 @@ from enum import StrEnum
 
 class FindingStatus(StrEnum):
     MISSING = "missing"
+    PSET_MISSING = "pset_missing"
+    PROPERTY_MISSING = "property_missing"
     EMPTY = "empty"
     PLACEHOLDER = "placeholder"
     INVALID = "invalid"

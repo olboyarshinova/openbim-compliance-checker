@@ -78,3 +78,32 @@ def extract_element_properties(element) -> list[PropertyValue]:
         process_properties(pset_name, pset_data)
 
     return extracted_properties
+
+def get_property_set_status(
+    element,
+    property_set_name: str,
+    property_name: str,
+) -> PropertyStatus:
+    """Determine whether a property set and property exist on an IFC element."""
+
+    psets = ifcopenshell.util.element.get_psets(
+        element,
+        should_inherit=False,
+    )
+
+    if property_set_name not in psets:
+        return PropertyStatus.PSET_MISSING
+
+    properties = psets[property_set_name]
+
+    if property_name not in properties:
+        return PropertyStatus.PROPERTY_MISSING
+
+    value = properties[property_name]
+
+    if value is None or (
+        isinstance(value, str) and not value.strip()
+    ):
+        return PropertyStatus.EMPTY
+
+    return PropertyStatus.FILLED
