@@ -1,13 +1,23 @@
 import argparse
 import sys
+from collections import Counter
 
 from compliance_checker.core.model import (
     ModelLoadError,
     inspect_model,
     load_ifc_model,
 )
+from compliance_checker.reports.json_report import save_json_report
 from compliance_checker.rules.default_rules import DEFAULT_PROPERTY_RULES
+from compliance_checker.rules.model_profiles import MODEL_PROFILES
 from compliance_checker.validators.property_validator import validate_properties
+
+SUPPORTED_ELEMENTS = [
+    "IfcWall",
+    "IfcDoor",
+    "IfcWindow",
+    "IfcSlab",
+]
 
 
 def main():
@@ -27,18 +37,33 @@ def main():
         "inspect",
         help="Display basic information about an IFC model.",
     )
-    inspect_parser.add_argument(
-        "file",
-        help="Path to the IFC file.",
-    )
+    inspect_parser.add_argument("file", help="Path to the IFC file.")
 
     validate_parser = subparsers.add_parser(
         "validate-properties",
-        help="Validate IFC element properties against default rules.",
+        help="Validate IFC element properties against rules.",
+    )
+    validate_parser.add_argument("file", help="Path to the IFC file.")
+    validate_parser.add_argument(
+        "--element",
+        choices=[*SUPPORTED_ELEMENTS, "all"],
+        default="IfcWall",
+        help="IFC element type to validate (default: IfcWall).",
     )
     validate_parser.add_argument(
-        "file",
-        help="Path to the IFC file.",
+        "--profile",
+        choices=["standard", *MODEL_PROFILES.keys()],
+        default="standard",
+        help="Validation profile to use (default: standard).",
+    )
+    validate_parser.add_argument(
+        "--output",
+        help="Path to save the JSON report.",
+    )
+    validate_parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Display individual findings.",
     )
 
     args = parser.parse_args()
@@ -60,22 +85,62 @@ def main():
                 print(f"  {entity_type}: {count}")
 
         elif args.command == "validate-properties":
-            walls = model.by_type("IfcWall")
-
-            findings = validate_properties(
-                elements=walls,
-                rules=DEFAULT_PROPERTY_RULES,
+            element_types = (
+                SUPPORTED_ELEMENTS
+                if args.element == "all"
+                else [args.element]
             )
 
-            print("PROPERTY VALIDATION REPORT")
-            print(f"File: {args.file}")
-            print(f"Elements checked: {len(walls)}")
-            print(f"Rules applied: {len(DEFAULT_PROPERTY_RULES)}")
-            print(f"Findings: {len(findings)}")
+            elements = [
+                element
+                for element_type in element_types
+                for element in model.by_type(element_type)
+            ]
 
-            if not findings:
-                print("\nNo issues found.")
-            else:
+            selected_rules = (
+                DEFAULT_PROPERTY_RULES
+                if args.profile == "standard"
+                else MODEL_PROFILES[args.profile]
+            )
+
+            applicable_rules = [
+                rule
+                for rule in selected_rules
+                if any(
+                    element.is_a(rule.element_type)
+                    for element in elements
+                )
+            ]
+
+            findings = validate_properties(
+                elements=elements,
+                rules=applicable_rules,
+            )
+
+            severity_counts = Counter(
+                finding.severity.value for finding in findings
+            )
+            status_counts = Counter(
+                finding.status.value for finding in findings
+            )
+
+            print("\nPROPERTY VALIDATION REPORT")
+            print(f"File: {args.file}")
+            print(f"Profile: {args.profile}")
+            print(f"Elements checked: {len(elements)}")
+            print(f"Element types: {', '.join(element_types)}")
+            print(f"Rules applied: {len(applicable_rules)}")
+            print(f"Total findings: {len(findings)}")
+
+            print("\nBY SEVERITY")
+            for severity, count in sorted(severity_counts.items()):
+                print(f"  {severity.upper()}: {count}")
+
+            print("\nBY STATUS")
+            for status, count in sorted(status_counts.items()):
+                print(f"  {status}: {count}")
+
+            if args.verbose:
                 print("\nFINDINGS")
 
                 for finding in findings:
@@ -86,11 +151,30 @@ def main():
                     print(f"Element: {finding.element_type}")
                     print(f"Name: {finding.element_name or 'Unnamed'}")
                     print(f"GlobalId: {finding.global_id}")
-                    print(f"Property: {finding.property_set}.{finding.property_name}")
+                    print(
+                        f"Property: "
+                        f"{finding.property_set}.{finding.property_name}"
+                    )
                     print(f"Status: {finding.status.value}")
                     print(f"Message: {finding.message}")
 
-    except ModelLoadError as error:
+            if args.output:
+                save_json_report(
+                    findings=findings,
+                    output_path=args.output,
+                    model_file=args.file,
+                )
+                print(f"\nJSON report saved to: {args.output}")
+
+            if not applicable_rules:
+                print(
+                    "\nNo applicable validation rules found "
+                    "for the selected element types and profile."
+                )
+            elif not findings:
+                print("\nNo issues found.")
+
+    except (ModelLoadError, OSError, ValueError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
