@@ -4,8 +4,7 @@ from compliance_checker.core.findings import (
 )
 from compliance_checker.core.properties import (
     PropertyStatus,
-    extract_element_properties,
-    get_property_set_status,
+    get_property_value,
 )
 from compliance_checker.rules.property_rules import PropertyRule
 
@@ -39,115 +38,114 @@ def validate_properties(
     findings = []
 
     for element in elements:
-        element_properties = extract_element_properties(element)
-
         for rule in rules:
             if not element.is_a(rule.element_type):
                 continue
 
-            matching_properties = [
-                prop
-                for prop in element_properties
-                if prop.property_set == rule.property_set
-                and prop.property_name == rule.property_name
-            ]
-
-            if matching_properties:
-                for prop in matching_properties:
-                    status = None
-                    message = None
-
-                    if (
-                        rule.expected_value_type is not None
-                        and prop.status == PropertyStatus.FILLED
-                        and not _matches_expected_type(
-                            prop.value,
-                            rule.expected_value_type,
-                        )
-                    ):
-                        status = FindingStatus.INVALID
-                        message = (
-                            f"Property '{rule.property_name}' "
-                            f"in '{rule.property_set}' has an invalid value type. "
-                            f"Expected '{rule.expected_value_type}', "
-                            f"got '{type(prop.value).__name__}'."
-                        )
-
-                    elif (
-                        prop.status == PropertyStatus.EMPTY
-                        and not rule.allow_empty
-                    ):
-                        status = FindingStatus.EMPTY
-                        message = (
-                            f"Property '{rule.property_name}' "
-                            f"in '{rule.property_set}' is empty."
-                        )
-
-                    elif (
-                        isinstance(prop.value, str)
-                        and prop.value.strip() in rule.placeholder_values
-                    ):
-                        status = FindingStatus.PLACEHOLDER
-                        message = (
-                            f"Property '{rule.property_name}' "
-                            f"in '{rule.property_set}' contains "
-                            f"a placeholder value."
-                        )
-
-                    if status is not None:
-                        findings.append(
-                            Finding(
-                                element_type=element.is_a(),
-                                global_id=element.GlobalId,
-                                element_name=element.Name,
-                                property_set=rule.property_set,
-                                property_name=rule.property_name,
-                                status=status,
-                                severity=rule.severity,
-                                message=message,
-                                actual_value=prop.value,
-                                rule_id=rule.rule_id,
-                            )
-                        )
-
-                continue
-
-            if not rule.required:
-                continue
-
-            status = get_property_set_status(
-                element,
-                rule.property_set,
-                rule.property_name,
+            property_candidates = (
+                (rule.property_set, rule.property_name),
+                *rule.property_aliases,
             )
 
-            if status not in {
-                PropertyStatus.PSET_MISSING,
-                PropertyStatus.PROPERTY_MISSING,
-            }:
-                continue
+            status = PropertyStatus.PSET_MISSING
+            actual_value = None
+            matched_property_set = rule.property_set
+            matched_property_name = rule.property_name
 
-            message = (
-                f"Required property '{rule.property_name}' "
-                f"is missing from '{rule.property_set}'."
-            )
+            candidate_statuses = []
+
+            for property_set, property_name in property_candidates:
+                candidate_status, candidate_value = get_property_value(
+                    element,
+                    property_set,
+                    property_name,
+                )
+                candidate_statuses.append(candidate_status)
+
+                if candidate_status not in {
+                    PropertyStatus.PSET_MISSING,
+                    PropertyStatus.PROPERTY_MISSING,
+                }:
+                    status = candidate_status
+                    actual_value = candidate_value
+                    matched_property_set = property_set
+                    matched_property_name = property_name
+                    break
+            else:
+                if PropertyStatus.PROPERTY_MISSING in candidate_statuses:
+                    status = PropertyStatus.PROPERTY_MISSING
 
             if status == PropertyStatus.PSET_MISSING:
+                if not rule.required:
+                    continue
+
+                finding_status = FindingStatus.PSET_MISSING
                 message = (
-                    f"Required property set '{rule.property_set}' "
+                    f"Required property set '{matched_property_set}' "
                     f"is missing."
                 )
+
+            elif status == PropertyStatus.PROPERTY_MISSING:
+                if not rule.required:
+                    continue
+
+                finding_status = FindingStatus.PROPERTY_MISSING
+                message = (
+                    f"Required property '{matched_property_name}' "
+                    f"is missing from '{matched_property_set}'."
+                )
+
+            elif status == PropertyStatus.EMPTY:
+                if rule.allow_empty:
+                    continue
+
+                finding_status = FindingStatus.EMPTY
+                message = (
+                    f"Property '{matched_property_name}' "
+                    f"in '{matched_property_set}' is empty."
+                )
+
+            else:
+                if (
+                    rule.expected_value_type is not None
+                    and not _matches_expected_type(
+                        actual_value,
+                        rule.expected_value_type,
+                    )
+                ):
+                    finding_status = FindingStatus.INVALID
+                    message = (
+                        f"Property '{matched_property_name}' "
+                        f"in '{matched_property_set}' has an invalid value type. "
+                        f"Expected '{rule.expected_value_type}', "
+                        f"got '{type(actual_value).__name__}'."
+                    )
+
+                elif (
+                    isinstance(actual_value, str)
+                    and actual_value.strip() in rule.placeholder_values
+                ):
+                    finding_status = FindingStatus.PLACEHOLDER
+                    message = (
+                        f"Property '{matched_property_name}' "
+                        f"in '{matched_property_set}' contains "
+                        f"a placeholder value."
+                    )
+
+                else:
+                    continue
 
             findings.append(
                 Finding(
                     element_type=element.is_a(),
                     global_id=element.GlobalId,
                     element_name=element.Name,
-                    property_set=rule.property_set,
-                    property_name=rule.property_name,
-                    status=FindingStatus(status.value),
+                    property_set=matched_property_set,
+                    property_name=matched_property_name,
+                    status=finding_status,
                     severity=rule.severity,
                     message=message,
+                    actual_value=actual_value,
                     rule_id=rule.rule_id,
                 )
             )

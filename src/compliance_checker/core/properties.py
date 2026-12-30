@@ -79,6 +79,37 @@ def extract_element_properties(element) -> list[PropertyValue]:
 
     return extracted_properties
 
+
+def get_property_value(
+    element,
+    property_set_name: str,
+    property_name: str,
+) -> tuple[PropertyStatus, object | None]:
+    """Get an IFC property value and determine its status."""
+
+    psets = ifcopenshell.util.element.get_psets(
+        element,
+        should_inherit=True,
+    )
+
+    if property_set_name not in psets:
+        return PropertyStatus.PSET_MISSING, None
+
+    properties = psets[property_set_name]
+
+    if property_name not in properties:
+        return PropertyStatus.PROPERTY_MISSING, None
+
+    value = properties[property_name]
+
+    if value is None or (
+        isinstance(value, str) and not value.strip()
+    ):
+        return PropertyStatus.EMPTY, value
+
+    return PropertyStatus.FILLED, value
+
+
 def get_property_set_status(
     element,
     property_set_name: str,
@@ -86,24 +117,9 @@ def get_property_set_status(
 ) -> PropertyStatus:
     """Determine whether a property set and property exist on an IFC element."""
 
-    psets = ifcopenshell.util.element.get_psets(
+    status, _ = get_property_value(
         element,
-        should_inherit=False,
+        property_set_name,
+        property_name,
     )
-
-    if property_set_name not in psets:
-        return PropertyStatus.PSET_MISSING
-
-    properties = psets[property_set_name]
-
-    if property_name not in properties:
-        return PropertyStatus.PROPERTY_MISSING
-
-    value = properties[property_name]
-
-    if value is None or (
-        isinstance(value, str) and not value.strip()
-    ):
-        return PropertyStatus.EMPTY
-
-    return PropertyStatus.FILLED
+    return status

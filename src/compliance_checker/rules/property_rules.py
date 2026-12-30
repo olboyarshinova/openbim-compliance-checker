@@ -17,3 +17,4 @@ class PropertyRule:
     expected_value_type: str | None = None
     placeholder_values: tuple[str, ...] = ()
     severity: Severity = Severity.ERROR
+    property_aliases: tuple[tuple[str, str], ...] = ()

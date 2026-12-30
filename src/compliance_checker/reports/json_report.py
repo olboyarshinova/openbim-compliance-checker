@@ -8,6 +8,7 @@ def save_json_report(
     findings: list[Finding],
     output_path: str | Path,
     model_file: str,
+    validator_findings: dict[str, list[Finding]] | None = None,
 ) -> None:
     """Save validation findings as a JSON report."""
 
@@ -18,6 +19,7 @@ def save_json_report(
             "by_severity": {},
             "by_status": {},
         },
+        "validators": {},
         "findings": [],
     }
 
@@ -46,6 +48,12 @@ def save_json_report(
             "actual_value": finding.actual_value,
             "expected_value": finding.expected_value,
         })
+
+    if validator_findings is not None:
+        for validator_name, validator_results in validator_findings.items():
+            report["validators"][validator_name] = {
+                "total_findings": len(validator_results),
+            }
 
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
